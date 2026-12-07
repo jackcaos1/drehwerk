@@ -1,0 +1,10 @@
+__pycache__/
+*.zip
+*.log
+build/
+.pio/
+
+# PlatformIO-generated, contain local absolute paths
+.vscode/launch.json
+.vscode/c_cpp_properties.json
+.vscode/*.code-workspace

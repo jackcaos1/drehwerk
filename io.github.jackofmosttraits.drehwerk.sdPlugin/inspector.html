@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="sdpi.css">
+</head>
+<body>
+<div class="sdpi-item">
+  <div class="sdpi-item-label">Source</div>
+  <select id="source" class="sdpi-item-value">
+    <option value="sink">Output</option>
+    <option value="source">Input</option>
+    <option value="app">Application</option>
+  </select>
+</div>
+<div class="sdpi-item" id="deviceRow">
+  <div class="sdpi-item-label">Device</div>
+  <select id="device" class="sdpi-item-value"></select>
+</div>
+<div class="sdpi-item" id="appRow">
+  <div class="sdpi-item-label">App</div>
+  <input id="app" class="sdpi-item-value" list="apps" placeholder="e.g. spotify">
+  <datalist id="apps"></datalist>
+</div>
+<div class="sdpi-item">
+  <div class="sdpi-item-label">Step (%)</div>
+  <input id="step" class="sdpi-item-value" type="number" min="1" max="20" value="4">
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let socket, context, action;
+const lists = { sink: [], source: [] };
+let savedDevice = "";
+const showRows = () => {
+  const app = $("source").value === "app";
+  $("appRow").style.display = app ? "flex" : "none";
+  $("deviceRow").style.display = app ? "none" : "flex";
+};
+function fillDevices() {
+  const kind = $("source").value;
+  const items = lists[kind] || [];
+  const options = [new Option("Default", "")].concat(items.map((d) => new Option(d.description, d.name)));
+  // keep a saved device selectable even while it is unplugged
+  if (savedDevice && !items.some((d) => d.name === savedDevice)) options.push(new Option(`${savedDevice} (not found)`, savedDevice));
+  $("device").replaceChildren(...options);
+  $("device").value = savedDevice;
+}
+function save(e) {
+  savedDevice = e && e.target.id === "source" ? "" : $("device").value;
+  fillDevices();
+  showRows();
+  socket.send(JSON.stringify({ event: "setSettings", context,
+    payload: { source: $("source").value, device: savedDevice, app: $("app").value.trim(), step: Number($("step").value) || 4 } }));
+}
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  const parsed = JSON.parse(actionInfo);
+  context = uuid; action = parsed.action;
+  const settings = parsed.payload.settings || {};
+  for (const key of ["source", "app", "step"]) if (settings[key] !== undefined) $(key).value = settings[key];
+  savedDevice = settings.device || "";
+  fillDevices();
+  showRows();
+  socket = new WebSocket(`ws://127.0.0.1:${port}`);
+  socket.onopen = () => {
+    socket.send(JSON.stringify({ event: registerEvent, uuid }));
+    socket.send(JSON.stringify({ event: "sendToPlugin", action, context, payload: {} }));
+  };
+  socket.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.event === "sendToPropertyInspector" && msg.payload.apps) {
+      $("apps").replaceChildren(...msg.payload.apps.map((name) => new Option(name)));
+      lists.sink = msg.payload.sink || [];
+      lists.source = msg.payload.source || [];
+      fillDevices();
+    }
+  };
+  for (const key of ["source", "device", "app", "step"]) $(key).onchange = save;
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="sdpi.css">
+<script src="spec.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  Spec.connect(port, uuid, registerEvent, actionInfo, (settings, api) => {
+    const modes = new Spec.ItemsEditor("rotate", "Mode", 8, () => api.save({ modes: modes.get() }));
+    document.getElementById("root").append(
+      Spec.h("div", { class: "hint" }, "Press to switch to the next mode, turn to use the current one."), modes.root);
+    modes.set(settings.modes);
+  });
+}
+</script>
+</body>
+</html>

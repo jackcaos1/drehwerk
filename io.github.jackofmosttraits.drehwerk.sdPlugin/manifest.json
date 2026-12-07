@@ -1,0 +1,97 @@
+{
+  "Name": "Drehwerk",
+  "Author": "JackOfMostTraits",
+  "Version": "0.5.0",
+  "Icon": "icon",
+  "Actions": [
+    {
+      "Name": "Volume",
+      "UUID": "io.github.jackofmosttraits.drehwerk.volume",
+      "Tooltip": "Turn to change volume, press to mute",
+      "Icon": "icon",
+      "Controllers": [
+        "Encoder"
+      ],
+      "PropertyInspectorPath": "inspector.html",
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "icon"
+        }
+      ]
+    },
+    {
+      "Name": "Scroll wheel",
+      "UUID": "io.github.jackofmosttraits.drehwerk.scroll",
+      "Tooltip": "Turn to scroll, press to click",
+      "Icon": "icon",
+      "Controllers": [
+        "Encoder"
+      ],
+      "PropertyInspectorPath": "inspector_scroll.html",
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "icon"
+        }
+      ]
+    },
+    {
+      "Name": "Action list",
+      "UUID": "io.github.jackofmosttraits.drehwerk.list",
+      "Tooltip": "Turn to choose an item, press to run it",
+      "Icon": "icon",
+      "Controllers": [
+        "Encoder"
+      ],
+      "PropertyInspectorPath": "inspector_list.html",
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "icon"
+        }
+      ]
+    },
+    {
+      "Name": "Switch dials",
+      "UUID": "io.github.jackofmosttraits.drehwerk.switch",
+      "Tooltip": "Press to switch between several turn actions",
+      "Icon": "icon",
+      "Controllers": [
+        "Encoder"
+      ],
+      "PropertyInspectorPath": "inspector_switch.html",
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "icon"
+        }
+      ]
+    },
+    {
+      "Name": "Custom dial",
+      "UUID": "io.github.jackofmosttraits.drehwerk.custom",
+      "Tooltip": "Set turn, press and long press separately",
+      "Icon": "icon",
+      "Controllers": [
+        "Encoder"
+      ],
+      "PropertyInspectorPath": "inspector_custom.html",
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "icon"
+        }
+      ]
+    }
+  ],
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "CodePathLin": "drehwerk.py",
+  "DeviceNamespace": "jk",
+  "Category": "Drehwerk",
+  "CategoryIcon": "icon"
+}

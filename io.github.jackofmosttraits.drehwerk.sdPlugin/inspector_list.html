@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="sdpi.css">
+<script src="spec.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  Spec.connect(port, uuid, registerEvent, actionInfo, (settings, api) => {
+    const items = new Spec.ItemsEditor("press", "Item", 8, () => api.save({ items: items.get() }));
+    document.getElementById("root").append(
+      Spec.h("div", { class: "hint" }, "Turn to select an item (one LED each), press to run it."), items.root);
+    items.set(settings.items);
+  });
+}
+</script>
+</body>
+</html>

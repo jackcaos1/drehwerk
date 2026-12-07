@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="sdpi.css">
+</head>
+<body>
+<div class="sdpi-item">
+  <div class="sdpi-item-label">Direction</div>
+  <select id="axis" class="sdpi-item-value">
+    <option value="vertical">Vertical</option>
+    <option value="horizontal">Horizontal</option>
+  </select>
+</div>
+<div class="sdpi-item">
+  <div class="sdpi-item-label">Lines per click</div>
+  <input id="step" class="sdpi-item-value" type="number" min="1" max="20" value="1">
+</div>
+<div class="sdpi-item">
+  <div class="sdpi-item-label">Press</div>
+  <select id="press" class="sdpi-item-value">
+    <option value="middle">Middle click</option>
+    <option value="left">Left click</option>
+    <option value="right">Right click</option>
+    <option value="none">Nothing</option>
+  </select>
+</div>
+<div class="sdpi-item">
+  <div class="sdpi-item-label">Invert</div>
+  <input id="invert" type="checkbox">
+</div>
+<div class="hint">Clockwise scrolls down. Needs write access to /dev/uinput.</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let socket, context;
+function save() {
+  socket.send(JSON.stringify({ event: "setSettings", context,
+    payload: { axis: $("axis").value, step: Number($("step").value) || 1, press: $("press").value, invert: $("invert").checked } }));
+}
+function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+  context = uuid;
+  const settings = JSON.parse(actionInfo).payload.settings || {};
+  for (const key of ["axis", "step", "press"]) if (settings[key] !== undefined) $(key).value = settings[key];
+  $("invert").checked = !!settings.invert;
+  socket = new WebSocket(`ws://127.0.0.1:${port}`);
+  socket.onopen = () => socket.send(JSON.stringify({ event: registerEvent, uuid }));
+  for (const key of ["axis", "step", "press", "invert"]) $(key).onchange = save;
+}
+</script>
+</body>
+</html>
