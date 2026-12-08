@@ -70,6 +70,22 @@ input[type="checkbox"] {
   margin: 0 8px 0 4px;
   accent-color: #5a8fd8;
 }
+input[type="range"] {
+  accent-color: #5a8fd8;
+}
+input[type="range"].sdpi-item-value {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+input[type="color"] {
+  width: 48px;
+  height: 23px;
+  margin: 0 8px 0 4px;
+  padding: 1px;
+  background: var(--field);
+  border: 1pt solid var(--border);
+}
 .hint {
   margin: 4px 12px 0 98px;
   color: var(--label);

@@ -14,7 +14,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     document.getElementById("root").append(
       Spec.h("div", { class: "hint" }, "Turn to select an item (one LED each), press to run it."), items.root);
     items.set(settings.items);
-  });
+  }, Spec.SELECTION);
 }
 </script>
 </body>

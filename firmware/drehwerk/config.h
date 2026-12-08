@@ -2,7 +2,7 @@
 #pragma once
 
 // Set to 1 once the LED rings are installed (needs the "Adafruit NeoPixel" library).
-#define USE_RINGS 0
+#define USE_RINGS 1
 struct Encoder { int clk, dt, sw; };
 
 #if defined(ARDUINO_ARCH_RP2040)  // Raspberry Pi Pico, up to 8 encoders
@@ -33,8 +33,12 @@ const Encoder ENC[] = {
 const int LED_PIN = 11;
 #endif
 
+// LEDs per ring (1-64). Also the maximum number of entries of Action list and Switch dials;
+// the plugin learns it from the board, so this is the only place to change.
 #define RING_LEDS 8
-const int RING_OFFSET = 0;             // rotate the start of the bar
+// LED that sits at the bottom of the mounted ring, counted from 0 at DIN (0 .. RING_LEDS-1).
+// The bar and the first list item start there; without the plugin, the blue idle dot marks it.
+const int RING_BOTTOM = 6;
 const bool RING_REVERSED = false;      // true if the bar fills the wrong way
 const bool REVERSE_DIRECTION = false;  // true if turning is inverted
 const bool HALF_STEP = false;          // true if you need two clicks per step

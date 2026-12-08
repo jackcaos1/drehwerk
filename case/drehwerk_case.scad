@@ -38,7 +38,7 @@ pcb_t = 1.6;
 axis_u = 10;         // shaft axis from the left PCB edge (header is on the right)  [est.]
 axis_v = 12.5;       // shaft axis from the front PCB edge (the edge with the screw holes)  [est.]
 hole_spacing = 14;   // distance between the two PCB holes  [est.]
-hole_center_u = 16;  // centre of the two holes, from the left PCB edge  [est.]
+hole_center_u =11.8;  // centre of the two holes, from the left PCB edge  [est.]
 hole_edge_v = 4;   // hole centres from the front PCB edge  [est.]
 body_h = 6.5;        // height of the metal body above the PCB  [est.]
 pin_depth = 3;       // how far solder tails / pins reach below the PCB
@@ -59,10 +59,10 @@ ring_inner = 12;
 ring_h = 3;          // PCB plus LEDs, only for the ghost
 ring_recess = 1.6;   // pocket depth without a window (the ring then sticks out of the panel)
 ring_clear = 0.5;
-ring_slot_w = 8;     // wire slot through the panel
-ring_slot_l = 4;
-ring_slot_r = 9.5;   // radius of the slot centre
-ring_slot_angle = 90; // direction of the slot: 90 = back
+ring_slot_w = 20;     // wire slot through the panel
+ring_slot_l = 9;
+ring_slot_r = 6.6;   // radius of the slot centre
+ring_slot_angle = 180; // direction of the slot: 90 = back
 
 /* [Diffuser window] */
 use_window = false;  // cover each ring with a window, printed separately in translucent resin
@@ -159,8 +159,9 @@ pr = post_d / 2;
 pin = wall + pr - 0.5;                // post centre distance from the outer edge
 post_pts = [
   [pin, ylo + pin], [W - pin, ylo + pin],
-  usb_side == "right" ? [pico_x0 - 2 - pr, yhi - pin] : [pin, yhi - pin],
-  usb_side == "right" ? [W - pin, yhi - pin] : [pico_x1 + 2 + pr, yhi - pin],
+  // back posts: one beside the Pico, one in the far corner (away from the USB wall)
+  usb_side == "right" ? [pico_x0 - 2 - pr, yhi - pin] : [pico_x1 + 2 + pr, yhi - pin],
+  usb_side == "right" ? [pin, yhi - pin] : [W - pin, yhi - pin],
 ];
 
 function enc_pos(i) = [x0 + (i % columns) * pitch_x, y0 + floor(i / columns) * pitch_y];

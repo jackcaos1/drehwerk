@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="sdpi.css">
+<script src="spec.js"></script>
 </head>
 <body>
 <div class="sdpi-item">
@@ -28,6 +29,7 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
+let ring;
 let socket, context, action;
 const lists = { sink: [], source: [] };
 let savedDevice = "";
@@ -50,11 +52,14 @@ function save(e) {
   fillDevices();
   showRows();
   socket.send(JSON.stringify({ event: "setSettings", context,
-    payload: { source: $("source").value, device: savedDevice, app: $("app").value.trim(), step: Number($("step").value) || 4 } }));
+    payload: { source: $("source").value, device: savedDevice, app: $("app").value.trim(), step: Number($("step").value) || 4, ring: ring.get() } }));
 }
 function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
   const parsed = JSON.parse(actionInfo);
   context = uuid; action = parsed.action;
+  ring = new Spec.RingEditor(Spec.BAR, () => save());
+  ring.set((parsed.payload.settings || {}).ring);
+  document.body.append(ring.root);
   const settings = parsed.payload.settings || {};
   for (const key of ["source", "app", "step"]) if (settings[key] !== undefined) $(key).value = settings[key];
   savedDevice = settings.device || "";

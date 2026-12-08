@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """OpenDeck device plugin for Drehwerk. Linux only, Python standard library only."""
-import base64, glob, json, os, re, select, socket, struct, subprocess, sys, termios, time
+import array, base64, glob, json, math, os, re, select, socket, struct, subprocess, sys, termios, time
 
 FLATPAK = os.path.exists("/.flatpak-info")
 
@@ -74,6 +74,9 @@ class WebSocket:
         return [json.loads(m) for m in out]
 
 
+DEFAULT_RING_LEDS = 8  # until a board has said otherwise
+
+
 class Board:
     def __init__(self, path):
         self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -84,7 +87,7 @@ class Board:
             a[4] = a[5] = termios.B115200
             termios.tcsetattr(self.fd, termios.TCSANOW, a)
             self.buf = b""
-            self.count = self._probe()
+            self.count, self.ring_leds = self._probe()
         except Exception:
             os.close(self.fd)
             raise
@@ -95,9 +98,9 @@ class Board:
             self.write("?")
             if select.select([self.fd], [], [], 0.5)[0]:
                 for line in self.read():
-                    m = re.match(r"HELLO DREHWERK 1 (\d+)$", line)
+                    m = re.match(r"HELLO DREHWERK 1 (\d+)(?: (\d+))?$", line)
                     if m:
-                        return int(m.group(1))
+                        return int(m.group(1)), int(m.group(2) or DEFAULT_RING_LEDS)
         raise OSError("no Drehwerk answer")
 
     def write(self, line):
@@ -119,7 +122,7 @@ def find_board(port):
     for p in ports:
         try:
             board = Board(p)
-            log("board found on", p, "encoders:", board.count)
+            log("board found on", p, "encoders:", board.count, "LEDs per ring:", board.ring_leds)
             return board
         except (OSError, termios.error) as e:
             log(p, e)
@@ -225,6 +228,70 @@ def change(settings, ticks=0, toggle_mute=False):
                 run("pactl", "set-sink-input-volume", s["index"], f"{max(0, min(100, s['percent'] + delta))}%")
 
 
+def meter_command(spec):
+    """Command that records what a volume spec controls, or None if there is nothing to record."""
+    source, device = spec.get("source", "sink"), spec.get("device")
+    if source == "app":
+        streams = app_streams(spec["app"]) if spec.get("app") else []
+        if not streams:
+            return None
+        target = ("--monitor-stream=" + streams[0]["index"],)
+    elif source not in TARGETS:
+        return None
+    elif not device:
+        target = ("-d", "@DEFAULT_MONITOR@" if source == "sink" else "@DEFAULT_SOURCE@")
+    elif find_device(source, device):
+        target = ("-d", device + ".monitor" if source == "sink" else device)
+    else:
+        return None  # parec would silently record the default device instead
+    return ("parec", "--raw", "--format=s16le", "--rate=8000", "--channels=1", "--latency-msec=40") + target
+
+
+class Meter:
+    """Live level of one audio stream, read from a running parec."""
+
+    FLOOR_DB = -48  # shown as 0
+    FALL = 150      # percent per second
+
+    def __init__(self, command):
+        argv = list(command)
+        if FLATPAK:
+            argv = ["flatpak-spawn", "--host", "--watch-bus"] + argv
+        self.value, self.updated, self.rest = 0, time.time(), b""
+        try:
+            self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL)
+            self.fd = self.proc.stdout.fileno()
+        except OSError as e:
+            log("cannot start level meter:", e)
+            self.proc, self.fd = None, None
+
+    def feed(self, data, now):
+        data = self.rest + data
+        even = len(data) & ~1
+        samples, self.rest = array.array("h", data[:even]), data[even:]  # s16le, like every supported PC
+        peak = max(map(abs, samples), default=0)
+        db = 20 * math.log10(peak / 32768) if peak else self.FLOOR_DB
+        level = max(0, min(100, round(100 * (1 - db / self.FLOOR_DB))))
+        # rises at once, falls slowly
+        self.value = max(level, self.value - round(self.FALL * (now - self.updated)))
+        self.updated = now
+
+    def read(self):
+        """False once the recording has ended."""
+        data = os.read(self.fd, 4096)
+        if data:
+            self.feed(data, time.time())
+        return bool(data)
+
+    def close(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc.stdout.close()
+            self.proc, self.fd = None, None
+
+
 class Mouse:
     """Virtual mouse (uinput) for the Scroll action; created on first use, needs access to /dev/uinput."""
 
@@ -289,7 +356,6 @@ class Mouse:
 MOUSE = Mouse()
 PREFIX = "io.github.jackofmosttraits.drehwerk."
 SCROLL, LIST, SWITCH, CUSTOM = (PREFIX + n for n in ("scroll", "list", "switch", "custom"))
-MAX_ITEMS = 8  # one per LED of a ring (RING_LEDS in config.h)
 children = []   # spawned commands, reaped in Dials.tick
 
 
@@ -348,17 +414,41 @@ def level_title(pct, mute):
     return "-" if pct < 0 else "mute" if mute else f"{pct}%"
 
 
+# colour order of the "C" command, with the firmware's defaults
+RING_COLORS = (("low", "00ff00"), ("mid", "ffbf00"), ("high", "ff0000"), ("muted", "ff0000"),
+               ("selected", "5aa0ff"), ("other", "000019"))
+
+
+def ring_style(settings):
+    """Arguments of the "C" command for a dial's "ring" settings; anything invalid means default."""
+    ring = settings.get("ring")
+    ring = ring if isinstance(ring, dict) else {}
+    try:
+        brightness = max(0, min(100, int(ring.get("brightness", 100))))
+    except (TypeError, ValueError):
+        brightness = 100
+    colors = []
+    for key, default in RING_COLORS:
+        m = re.fullmatch(r"#?([0-9a-fA-F]{6})", str(ring.get(key, "")))
+        colors.append(m.group(1).lower() if m else default)
+    return " ".join([str(brightness)] + colors)
+
+
 class Dials:
     """The dial actions that are currently placed on a device."""
 
     def __init__(self, ws, device):
         self.ws, self.device, self.items = ws, device, {}
+        self.max_items = DEFAULT_RING_LEDS  # one per LED of a ring, reported by the board
+        self.meters = {}  # command -> Meter, shared by dials with the same target
+        self.live = {}    # ring position -> command of the meter it shows
+        self.shown = {}   # ring position -> last level sent from a meter
+        self.volume = {}  # ring position -> set volume, shown dimmed under the live level
 
     # --- what each action does -------------------------------------------------------------
-    @staticmethod
-    def entries(item):
+    def entries(self, item):
         key = "items" if item["action"] == LIST else "modes"
-        return [e for e in (item["settings"].get(key) or []) if isinstance(e, dict)][:MAX_ITEMS]
+        return [e for e in (item["settings"].get(key) or []) if isinstance(e, dict)][:self.max_items]
 
     def rotate(self, item, ticks):
         s, action = item["settings"], item["action"]
@@ -396,6 +486,70 @@ class Dials:
 
     def has_long(self, item):
         return item["action"] == CUSTOM and (item["settings"].get("long") or {}).get("kind", "none") != "none"
+
+    def meter_spec(self, item):
+        """The volume spec whose live level a dial shows, or None."""
+        s, action = item["settings"], item["action"]
+        if not (isinstance(s.get("ring"), dict) and s["ring"].get("meter")) or action in (SCROLL, LIST):
+            return None
+        if action == SWITCH:
+            modes = self.entries(item)
+            specs = [modes[item["sel"] % len(modes)].get("rotate")] if modes else []
+        elif action == CUSTOM:
+            specs = [s.get("rotate"), s.get("press")]
+        else:
+            return s
+        return next((x for x in specs if x and x.get("kind") in ("volume", "mute")), None)
+
+    def live_command(self, item, ring):
+        """Meter command if the ring should show the live level now, else None."""
+        spec = self.meter_spec(item)
+        if spec is None or ring[0] != "L":
+            return None
+        now, setting = time.time(), (ring[1], ring[2])
+        # after a change, show the set volume for a moment
+        if item.get("setting", setting) != setting:
+            item["hold"] = now + 1.5
+        item["setting"] = setting
+        if ring[1] < 0 or ring[2] or now < item.get("hold", 0):
+            return None
+        return meter_command(spec)
+
+    def read_meter(self, fd, board):
+        for command, meter in self.meters.items():
+            if meter.fd == fd:
+                if meter.read():
+                    self.show_meters(board)
+                else:
+                    meter.close()  # kept with fd None until retry_at, so it is not restarted at once
+                    meter.retry_at = time.time() + 2
+                return
+
+    def show_meters(self, board):
+        for position, command in self.live.items():
+            value = self.meters[command].value
+            if self.shown.get(position) != value:
+                self.shown[position] = value
+                board.write(f"L {position} {value} 0 {self.volume[position]}")
+
+    def meter_fds(self):
+        return [m.fd for m in self.meters.values() if m.fd is not None]
+
+    def update_meters(self, live):
+        """Starts and stops recordings so that exactly the wanted ones run."""
+        now = time.time()
+        for command in list(self.meters):
+            meter = self.meters[command]
+            if command not in live.values() or (meter.fd is None and now >= getattr(meter, "retry_at", 0)):
+                meter.close()
+                del self.meters[command]
+        for command in live.values():
+            if command not in self.meters:
+                self.meters[command] = Meter(command)
+        for meter in self.meters.values():
+            if now - meter.updated > 0.3:  # nothing arrives, e.g. the app is paused
+                meter.value = 0
+        self.live, self.shown = live, {p: v for p, v in self.shown.items() if p in live}
 
     def view(self, item):
         """(ring command, title) for a dial."""
@@ -473,10 +627,14 @@ class Dials:
         lists = {kind: [{"name": d["name"], "description": d["description"]} for d in devices(kind, True)]
                  for kind in PACTL_KIND}
         self.ws.send({"event": "sendToPropertyInspector", "action": action, "context": context,
-                      "payload": {"apps": names, **lists}})
+                      "payload": {"apps": names, "max_items": self.max_items, **lists}})
 
     def refresh(self, board):
+        if board:
+            self.max_items = board.ring_leds
         rings = [("L", -1, 0)] * (board.count if board else 0)
+        styles = [ring_style({})] * len(rings)
+        live = {}
         for context, item in self.items.items():
             ring, title = self.view(item)
             if title != item["title"]:
@@ -484,9 +642,20 @@ class Dials:
                 self.ws.send({"event": "setTitle", "context": context, "payload": {"title": title}})
             if item["device"] == self.device and item["position"] < len(rings):
                 rings[item["position"]] = ring
+                styles[item["position"]] = ring_style(item["settings"])
+                command = self.live_command(item, ring)
+                if command:
+                    live[item["position"]] = command
+                    self.volume[item["position"]] = ring[1]
         # sent every time: it doubles as the keep-alive for the board
+        self.update_meters(live)
         for i, ring in enumerate(rings):
-            board.write(f"{ring[0]} {i} {ring[1]} {ring[2]}")
+            board.write(f"C {i} {styles[i]}")
+            if i not in live:
+                board.write(f"{ring[0]} {i} {ring[1]} {ring[2]}")
+        self.shown.clear()  # send the meters again, even if unchanged
+        if board:
+            self.show_meters(board)
 
 
 def main():
@@ -518,7 +687,7 @@ def main():
                 dials.refresh(board)
             dials.tick()
 
-            fds = [ws.sock] + ([board.fd] if board else [])
+            fds = [ws.sock] + ([board.fd] if board else []) + dials.meter_fds()
             ready = select.select(fds, [], [], 0.05)[0]
 
             for msg in ws.receive(ws.sock in ready):
@@ -528,6 +697,10 @@ def main():
                         board.write(f"H {brightness}")
                 elif dials.handle(msg):
                     next_poll = 0
+
+            for fd in ready:
+                if board and fd not in (ws.sock, board.fd):
+                    dials.read_meter(fd, board)
 
             if board and board.fd in ready:
                 for line in board.read():
@@ -539,12 +712,14 @@ def main():
                         event("encoderDown" if p[2] == "1" else "encoderUp", position=int(p[1]))
                         next_poll = min(next_poll, time.time() + 0.05)
         except ConnectionError:
+            dials.update_meters({})
             return
         except (OSError, termios.error) as e:
             log("board lost:", e)
             if board:
                 board.close()
                 board = None
+                dials.update_meters({})
                 ws.send({"event": "deregisterDevice", "payload": device})
 
 

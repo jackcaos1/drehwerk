@@ -11,6 +11,12 @@ with open(os.path.join(tmp, "wpctl"), "w") as f:
     f.write(f'#!/bin/sh\necho "$@" >> "{calls}"\necho "Volume: 0.45"\n')
 os.chmod(os.path.join(tmp, "wpctl"), 0o755)
 
+# fake parec: a steady full-scale signal
+with open(os.path.join(tmp, "parec"), "w") as f:
+    f.write(f'#!/usr/bin/env python3\nimport sys, time\nopen("{tmp}/parec_args", "a").write(" ".join(sys.argv[1:]) + "\\n")\n'
+            'while True:\n    sys.stdout.buffer.write(b"\\xff\\x7f" * 320)\n    sys.stdout.flush()\n    time.sleep(0.04)\n')
+os.chmod(os.path.join(tmp, "parec"), 0o755)
+
 master, slave = pty.openpty()
 tty.setraw(slave)
 server = socket.socket()
@@ -54,7 +60,7 @@ def pump(seconds):
 
 try:
     pump(1)
-    os.write(master, b"HELLO DREHWERK 1 4\n")
+    os.write(master, b"HELLO DREHWERK 1 4 12\n")
     pump(1)
     os.write(master, b"R 2 -1\nB 0 1\nB 0 0\n")
     send({"event": "willAppear", "context": "ctx", "device": "jk-drehwerk-1", "action": "a",
@@ -100,6 +106,19 @@ try:
     pump(0.9)
     send({"event": "dialUp", "context": "cu", "payload": {}})
     pump(0.5)
+
+    # the board reports 12 LEDs per ring, so a list may have 12 entries
+    appear("big", P + "list", 2, {"items": [{"label": str(n)} for n in range(14)],
+                                 "ring": {"brightness": 40, "selected": "#FF00FF", "low": "nonsense"}})
+    send({"event": "dialRotate", "context": "big", "payload": {"ticks": -1}})
+    pump(0.5)
+
+    # live level: the ring follows the recording, a volume of 45 % is not shown meanwhile
+    appear("vu", P + "volume", 3, {"ring": {"meter": True}})
+    pump(1)
+    send({"event": "willDisappear", "context": "big", "payload": {}})
+    send({"event": "willDisappear", "context": "list", "payload": {}})
+    pump(1)
 finally:
     proc.kill()
 
@@ -117,4 +136,8 @@ assert titles["list"] == "C", titles
 assert "set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%+" in log
 assert "set-volume -l 1.0 @DEFAULT_AUDIO_SOURCE@ 2%+" in log
 assert open(ran).read().split() == ["c", "short", "long"], open(ran).read()
+assert b"S 2 11 12" in serial, "ring size reported by the board"
+assert b"C 2 40 00ff00 ffbf00 ff0000 ff0000 ff00ff 000019" in serial, "ring style"
+assert b"L 3 100 0 45" in serial, "live level on the ring"
+assert "@DEFAULT_MONITOR@" in open(os.path.join(tmp, "parec_args")).read()
 print("plugin ok")

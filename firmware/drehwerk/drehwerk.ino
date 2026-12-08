@@ -1,4 +1,4 @@
-// Drehwerk: 1-8 rotary encoders (KY-040) with one 16-LED WS2812 ring each, over USB serial.
+// Drehwerk: 1-8 rotary encoders (KY-040) with one WS2812 ring each, over USB serial.
 // Rings are optional, see USE_RINGS in config.h.
 #include <Arduino.h>
 #include "config.h"
@@ -11,6 +11,8 @@
 
 const int N = sizeof(ENC) / sizeof(ENC[0]);
 static_assert(N >= 1 && N <= 8, "1 to 8 encoders supported");
+static_assert(RING_LEDS >= 1 && RING_LEDS <= 64, "RING_LEDS must be 1 to 64");
+static_assert(RING_BOTTOM >= 0 && RING_BOTTOM < RING_LEDS, "RING_BOTTOM must be 0 to RING_LEDS-1");
 
 #if defined(ESP32)
 #define ISR_ATTR IRAM_ATTR
@@ -51,29 +53,46 @@ uint32_t swSince[N];
 
 int level[N];  // 0..100, -1 = ring shows idle dot
 bool muted[N];
+int under[N];  // 0..100 shown dimmed below the bar (set volume under a live level), -1 = none
 uint8_t selCount[N];  // > 0: ring shows a selection of selCount items instead of a bar
 uint8_t selIndex[N];
 uint8_t brightness = 100;  // percent, sent by the host
+
+// per ring, set by the host: its own brightness and the colours
+enum { C_LOW, C_MID, C_HIGH, C_MUTED, C_SELECTED, C_OTHER, COLORS };
+const uint32_t DEFAULT_COLOR[COLORS] = {0x00ff00, 0xffbf00, 0xff0000, 0xff0000, 0x5aa0ff, 0x000019};
+uint32_t color[8][COLORS];
+uint8_t ringBrightness[8];
 uint32_t lastHost = 0;
 bool dirty = true;
 
-char line[32];
+char line[64];
 uint8_t len = 0;
 
 void hello() {
   Serial.print("HELLO DREHWERK 1 ");
-  Serial.println(N);
+  Serial.print(N);
+  Serial.print(' ');
+  Serial.println(RING_LEDS);
+}
+
+void defaultStyle(int r) {
+  ringBrightness[r] = 100;
+  for (int i = 0; i < COLORS; i++) color[r][i] = DEFAULT_COLOR[i];
 }
 
 void handleLine() {
-  int a, b, c;
+  int a, b, c, d = -1;
+  unsigned int rgb[COLORS];
   if (line[0] == '?') {
     lastHost = millis();
     hello();
-  } else if (sscanf(line, "L %d %d %d", &a, &b, &c) == 3 && a >= 0 && a < N) {
+  } else if (sscanf(line, "L %d %d %d %d", &a, &b, &c, &d) >= 3 && a >= 0 && a < N) {
     lastHost = millis();
     b = constrain(b, -1, 100);
-    if (level[a] != b || muted[a] != (c != 0) || selCount[a]) {
+    d = constrain(d, -1, 100);
+    if (level[a] != b || muted[a] != (c != 0) || under[a] != d || selCount[a]) {
+      under[a] = d;
       level[a] = b;
       muted[a] = c != 0;
       selCount[a] = 0;
@@ -87,6 +106,13 @@ void handleLine() {
       selIndex[a] = b;
       dirty = true;
     }
+  } else if (sscanf(line, "C %d %d %x %x %x %x %x %x", &a, &b, &rgb[0], &rgb[1], &rgb[2], &rgb[3], &rgb[4], &rgb[5]) == 2 + COLORS
+             && a >= 0 && a < N) {
+    lastHost = millis();
+    b = constrain(b, 0, 100);
+    if (ringBrightness[a] != b) { ringBrightness[a] = b; dirty = true; }
+    for (int i = 0; i < COLORS; i++)
+      if (color[a][i] != rgb[i]) { color[a][i] = rgb[i]; dirty = true; }
   } else if (sscanf(line, "H %d", &a) == 1) {
     lastHost = millis();
     brightness = constrain(a, 0, 100);
@@ -101,33 +127,35 @@ void render() {
   for (int r = 0; r < N; r++) {
     // number of lit LEDs in 1/256 steps, so the last LED fades in
     uint32_t fill = level[r] < 0 ? 0 : (uint32_t)level[r] * RING_LEDS * 256 / 100;
+    uint32_t base = under[r] < 0 ? 0 : (uint32_t)under[r] * RING_LEDS * 256 / 100;
     for (int k = 0; k < RING_LEDS; k++) {
-      int pos = (k + RING_OFFSET) % RING_LEDS;
-      if (RING_REVERSED) pos = (RING_LEDS - pos) % RING_LEDS;
+      // k counts from the bottom LED, in the direction the bar fills
+      int pos = (RING_BOTTOM + (RING_REVERSED ? RING_LEDS - k : k)) % RING_LEDS;
       int idx = r * RING_LEDS + pos;
       uint32_t f = fill > (uint32_t)k * 256 ? min((uint32_t)255, fill - k * 256) : 0;
-      uint8_t R = 0, G = 0, B = 0;
+      uint32_t rgbNow = 0, amount = 0;  // colour and how much of it, 0..255
       if (selCount[r]) {
-        // item j sits on LED j * RING_LEDS / count; the selected one is bright, the others dim
+        // item j sits on LED j * RING_LEDS / count; the selected one has its own colour
         for (int j = 0; j < selCount[r]; j++) {
           if (j * RING_LEDS / selCount[r] != k) continue;
-          if (j == selIndex[r]) { R = 90; G = 160; B = 255; }
-          else B = 25;
+          rgbNow = color[r][j == selIndex[r] ? C_SELECTED : C_OTHER];
+          amount = 255;
         }
       } else if (level[r] < 0) {
-        if (k == 0) B = 40;
+        rgbNow = 0x0000ff;  // idle dot
+        amount = k == 0 ? 40 : 0;
       } else if (muted[r]) {
-        R = f ? f : (k == 0 ? 60 : 0);
-      } else if (k < RING_LEDS * 10 / 16) {
-        G = f;
-      } else if (k < RING_LEDS * 14 / 16) {
-        R = f; G = f * 3 / 4;
+        rgbNow = color[r][C_MUTED];
+        amount = f ? f : (k == 0 ? 60 : 0);
       } else {
-        R = f;
+        rgbNow = color[r][k < RING_LEDS * 10 / 16 ? C_LOW : k < RING_LEDS * 14 / 16 ? C_MID : C_HIGH];
+        uint32_t g = base > (uint32_t)k * 256 ? min((uint32_t)255, base - k * 256) : 0;
+        amount = f > g / 2 ? f : g / 2;
       }
-      px[idx][0] = R * brightness / 100;
-      px[idx][1] = G * brightness / 100;
-      px[idx][2] = B * brightness / 100;
+      for (int ch = 0; ch < 3; ch++) {
+        uint32_t v = ((rgbNow >> (16 - 8 * ch)) & 255) * amount / 255;
+        px[idx][ch] = v * brightness / 100 * ringBrightness[r] / 100;
+      }
       sum += px[idx][0] + px[idx][1] + px[idx][2];
     }
   }
@@ -154,6 +182,8 @@ void setup() {
     pinMode(ENC[i].dt, INPUT_PULLUP);
     if (ENC[i].sw >= 0) pinMode(ENC[i].sw, INPUT_PULLUP);
     level[i] = -1;
+    under[i] = -1;
+    defaultStyle(i);
   }
   delay(5);
   for (int i = 0; i < N; i++) {
@@ -202,7 +232,7 @@ void loop() {
 
   // host gone: fall back to the idle dots
   if (lastHost && now - lastHost > 5000) {
-    for (int i = 0; i < N; i++) { level[i] = -1; selCount[i] = 0; }
+    for (int i = 0; i < N; i++) { level[i] = -1; under[i] = -1; selCount[i] = 0; defaultStyle(i); }
     lastHost = 0;
     dirty = true;
   }

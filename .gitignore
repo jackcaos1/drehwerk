@@ -8,3 +8,9 @@ build/
 .vscode/launch.json
 .vscode/c_cpp_properties.json
 .vscode/*.code-workspace
+
+# local case files: Customizer presets and exported meshes
+case/drehwerk_case.json
+case/drehwerk_case.stl
+case/drehwerk_case_fittest.stl
+case/drehwerk_case.3mf

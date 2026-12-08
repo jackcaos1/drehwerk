@@ -4,6 +4,7 @@
 const Spec = (() => {
   const lists = { sink: [], source: [], apps: [] };
   const editors = new Set();
+  const itemEditors = new Set();
   let uid = 0;
 
   function h(tag, props = {}, ...kids) {
@@ -128,6 +129,7 @@ const Spec = (() => {
   class ItemsEditor {
     constructor(mode, noun, max, onChange) {
       this.mode = mode; this.noun = noun; this.max = max; this.onChange = onChange;
+      itemEditors.add(this);
       this.items = [{ label: "" }];
       this.index = 0;
       this.picker = select([]);
@@ -176,20 +178,64 @@ const Spec = (() => {
 
     get() { return this.items; }
 
+    setMax(max) {
+      this.max = max;
+      this.refreshPicker();
+    }
+
     set(items) {
-      this.items = Array.isArray(items) && items.length ? items.slice(0, this.max) : [{ label: "" }];
+      this.items = Array.isArray(items) && items.length ? items.slice() : [{ label: "" }];
       this.index = 0;
       this.load();
     }
   }
 
+  // Brightness and colours of the dial's LED ring, stored as settings.ring. Defaults match the firmware.
+  const BAR = ["low", "mid", "high", "muted"];
+  const SELECTION = ["selected", "other"];
+  const COLORS = {
+    low: ["Low", "#00ff00"], mid: ["Middle", "#ffbf00"], high: ["High", "#ff0000"], muted: ["Muted", "#ff0000"],
+    selected: ["Selected item", "#5aa0ff"], other: ["Other items", "#000019"],
+  };
+
+  class RingEditor {
+    constructor(keys, onChange) {
+      this.brightness = input("range", { min: 0, max: 100, step: 5, value: 100 });
+      this.meter = keys.includes("low") ? h("input", { type: "checkbox" }) : null;
+      this.colors = keys.map((key) => [key, h("input", { type: "color", value: COLORS[key][1] })]);
+      const reset = h("button", { type: "button" }, "Reset");
+      reset.onclick = () => { this.set({ meter: this.meter?.checked }); onChange(); };
+      for (const control of [this.brightness, this.meter, ...this.colors.map((c) => c[1])]) if (control) control.onchange = onChange;
+      this.root = h("div", {}, h("div", { class: "sdpi-heading" }, "LED ring"), field("Brightness", this.brightness),
+        ...(this.meter ? [field("Live level", this.meter)] : []),
+        ...this.colors.map(([key, control]) => field(COLORS[key][0], control)), h("div", { class: "sdpi-buttons" }, reset));
+    }
+
+    get() {
+      return { brightness: Number(this.brightness.value), ...(this.meter && { meter: this.meter.checked }), ...Object.fromEntries(this.colors.map(([key, c]) => [key, c.value])) };
+    }
+
+    set(ring) {
+      ring = ring || {};
+      this.brightness.value = ring.brightness ?? 100;
+      if (this.meter) this.meter.checked = !!ring.meter;
+      for (const [key, control] of this.colors) control.value = ring[key] || COLORS[key][1];
+    }
+  }
+
   // Opens the socket of a property inspector. init(settings, api) builds the page; api.save(settings) stores it.
-  function connect(port, uuid, registerEvent, actionInfo, init) {
+  function connect(port, uuid, registerEvent, actionInfo, init, ringKeys = BAR) {
     const parsed = JSON.parse(actionInfo);
     const socket = new WebSocket(`ws://127.0.0.1:${port}`);
-    init(parsed.payload.settings || {}, {
-      save: (payload) => socket.send(JSON.stringify({ event: "setSettings", context: uuid, payload })),
-    });
+    let current = parsed.payload.settings || {};
+    const store = (settings) => {
+      current = { ...settings, ring: ring.get() };
+      socket.send(JSON.stringify({ event: "setSettings", context: uuid, payload: current }));
+    };
+    const ring = new RingEditor(ringKeys, () => store(current));
+    init(current, { save: store });
+    ring.set(current.ring);
+    document.body.append(ring.root);
     socket.onopen = () => {
       socket.send(JSON.stringify({ event: registerEvent, uuid }));
       socket.send(JSON.stringify({ event: "sendToPlugin", action: parsed.action, context: uuid, payload: {} }));
@@ -201,8 +247,9 @@ const Spec = (() => {
       lists.sink = msg.payload.sink || [];
       lists.source = msg.payload.source || [];
       editors.forEach((editor) => editor.fill());
+      if (msg.payload.max_items) itemEditors.forEach((list) => list.setMax(msg.payload.max_items));
     };
   }
 
-  return { h, field, input, SpecEditor, ItemsEditor, connect };
+  return { h, field, input, SpecEditor, ItemsEditor, RingEditor, BAR, SELECTION, connect };
 })();

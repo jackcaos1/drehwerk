@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="sdpi.css">
+<script src="spec.js"></script>
 </head>
 <body>
 <div class="sdpi-item">
@@ -32,13 +33,17 @@
 <div class="hint">Clockwise scrolls down. Needs write access to /dev/uinput.</div>
 <script>
 const $ = (id) => document.getElementById(id);
+let ring;
 let socket, context;
 function save() {
   socket.send(JSON.stringify({ event: "setSettings", context,
-    payload: { axis: $("axis").value, step: Number($("step").value) || 1, press: $("press").value, invert: $("invert").checked } }));
+    payload: { axis: $("axis").value, step: Number($("step").value) || 1, press: $("press").value, invert: $("invert").checked, ring: ring.get() } }));
 }
 function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
   context = uuid;
+  ring = new Spec.RingEditor([], () => save());
+  ring.set((JSON.parse(actionInfo).payload.settings || {}).ring);
+  document.body.append(ring.root);
   const settings = JSON.parse(actionInfo).payload.settings || {};
   for (const key of ["axis", "step", "press"]) if (settings[key] !== undefined) $(key).value = settings[key];
   $("invert").checked = !!settings.invert;

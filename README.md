@@ -1,6 +1,6 @@
 # Drehwerk – DIY rotary encoder deck with LED rings for OpenDeck
 
-1–8 KY-040 encoders, one 8-LED WS2812 ring each (RING_LEDS in config.h). Linux host.
+1–8 KY-040 encoders, one WS2812 ring each (8 LEDs by default, `RING_LEDS` in `config.h`). Linux host.
 
 ## Wiring
 | Part | Board |
@@ -35,8 +35,12 @@ port (group `dialout` or `uucp`).
 2. Edit `config.h`, open `drehwerk.ino`, upload.
 
 ### LED rings
-Optional and off by default. Set `USE_RINGS` to 1 in `config.h` and upload again. PlatformIO
+Optional. `USE_RINGS` in `config.h` is 1 for a build with rings and 0 without; upload again after changing it. PlatformIO
 installs "Adafruit NeoPixel" itself; in the Arduino IDE install it via the Library Manager.
+
+Set `RING_BOTTOM` to the LED that ends up at the bottom (0 is the first one after DIN) and
+`RING_REVERSED` if the bar fills the wrong way. Without the plugin running, the blue dot shows
+the current bottom LED.
 
 ## Case
 `case/drehwerk_case.scad` is a parametric OpenSCAD case: tilted top panel with the encoders (and optional
@@ -53,7 +57,7 @@ Flatpak: `~/.var/app/me.amankhanna.opendeck/config/opendeck/plugins/`
 (needs `python3` inside the sandbox and device access).
 
 Restart OpenDeck. Your user needs access to the serial port (group `dialout` or `uucp`).
-Requires `python3`, `wpctl` and, for app rings, `pactl`.
+Requires `python3`, `wpctl`, for app rings `pactl` and for the live level `parec`.
 
 ## Usage
 Drag **Drehwerk > Volume** onto a dial and pick Output, Input or Application. For output and input
@@ -66,13 +70,22 @@ your user needs write access to it (in a Flatpak the sandbox needs device access
 ### Meta actions
 Built from the plugin's own building blocks: volume, scroll wheel, mute, mouse click, set default
 device and run command. Other plugins' actions cannot be nested.
-- **Action list**: up to 8 items. Turn to choose (the ring lights the chosen item, one LED each),
+- **Action list**: up to one item per ring LED (8 by default). Turn to choose (the ring lights the chosen item, one LED each),
   press to run it.
 - **Switch dials**: several turn actions, a press switches to the next one.
 - **Custom dial**: turn, press and long press are set separately. With a long press configured,
   the short press fires on release; the long press fires after the set time while still held.
 
-Dials with other actions show an idle dot. This is the set volume, not a live VU meter.
+### Ring brightness and colours
+Every action has an **LED ring** section: brightness and the colours of the bar (low, middle,
+high, muted) or of the list (selected, other items). They are set per dial. The brightness
+setting of OpenDeck applies on top.
+
+**Live level** (off by default) turns the ring of a volume dial into a level meter for its output,
+input or application, with the set volume at half brightness underneath. After a volume change, and while muted, the ring shows the setting instead.
+It records through `parec`; for an input this means the microphone stays open.
+
+Dials with other actions show an idle dot.
 
 ## Tests
     tests/run.sh
